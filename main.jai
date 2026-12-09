@@ -74,8 +74,29 @@ Running: bool;
 
 BitmapInfo: BITMAPINFO;
 BitmapMemory: *void;
+BitmapWidth: s32;
+BitmapHeight: s32;
+BytesPerPixel :: 4;
 
 CallbackContext: *#Context;
+
+RenderWeirdGradient :: (XOffset: u32, YOffset: u32) {
+    Pitch: s64 = BitmapWidth * BytesPerPixel;
+    Row := cast(*u8) BitmapMemory;
+    for Y: 0..cast(u32)BitmapHeight - 1 {
+        Pixel := cast(*u32) Row;
+        for X: 0..cast(u32)BitmapWidth - 1 {
+            // The pixel is as RR GG BB 00, but, given this is a little endian CPU architecture,
+            // the pixel bytes are reversed BB GG RR 00 instead.
+
+            Green := ((Y + YOffset) % 256);
+            Blue := (X + XOffset) % 256;
+            Pixel.* = Green << 8 | Blue;
+            Pixel += 1;
+        }
+        Row += Pitch;
+    }
+}
 
 ResizeDIBSection :: (Width: s32, Height: s32) {
     // TO-DO: Bulletproof this.
@@ -84,24 +105,31 @@ ResizeDIBSection :: (Width: s32, Height: s32) {
     if BitmapMemory {
         VirtualFree(BitmapMemory, 0, MEM_RELEASE);
     }
+    BitmapWidth = Width;
+    BitmapHeight = Height;
 
     BitmapInfo.bmiHeader = {
         biSize = xx size_of(BITMAPINFOHEADER),
-        biWidth = Width,
-        biHeight = Height,
+        biWidth = BitmapWidth,
+        biHeight = -BitmapHeight,
         biPlanes = 1,
         biBitCount = 32,
         biCompression = BI_RGB,
     };
-    BytesPerPixel := 4;
-    BitmapMemorySize := (Width * Height) * BytesPerPixel;
+    BitmapMemorySize: u64 = xx ((BitmapWidth * BitmapHeight) * BytesPerPixel);
     BitmapMemory = VirtualAlloc(null, BitmapMemorySize, MEM_COMMIT, PAGE_READWRITE);
+
+    // TODO: Clear this to black.
 }
-UpdateWindow :: (DeviceContext: HDC, X: s32, Y: s32, Width: s32, Height: s32) {
+UpdateWindow :: (DeviceContext: HDC, WindowRect: *RECT, X: s32, Y: s32, Width: s32, Height: s32) {
+    WindowWidth := WindowRect.right - WindowRect.left;
+    WindowHeight := WindowRect.bottom - WindowRect.top;
     StretchDIBits(
         DeviceContext,
-        X, Y, Width, Height,
-        X, Y, Width, Height,
+        0, 0, BitmapWidth, BitmapHeight,
+        0, 0, WindowWidth, WindowHeight,
+        // X, Y, Width, Height,
+        // X, Y, Width, Height,
         BitmapMemory,
         *BitmapInfo,
         DIB_RGB_COLORS,
@@ -119,7 +147,6 @@ MainWindowCallback :: (Window: HWND, Message: u32, WParam: WPARAM, LParam: LPARA
                     Width := right - left;
                     Height := bottom - top;
                     ResizeDIBSection(Width, Height);
-                    OutputDebugStringA("WM_SIZE\n");
             }
             case WM_DESTROY; {
                     // TO-DO: Handle this with as an error - recreate window?
@@ -143,7 +170,10 @@ MainWindowCallback :: (Window: HWND, Message: u32, WParam: WPARAM, LParam: LPARA
                     Width := right - left;
                     Height := bottom - top;
 
-                    UpdateWindow(DeviceContext, X, Y, Width, Height);
+                    ClientRect: RECT;
+                    GetClientRect(Window, *ClientRect);
+
+                    UpdateWindow(DeviceContext, *ClientRect, X, Y, Width, Height);
             }
             case; {
                     // OutputDebugStringA("default\n");
@@ -168,7 +198,7 @@ main :: () {
     CallbackContext = *context;
 
     if RegisterClassW(WindowClass) {
-        WindowHandle := CreateWindowExW(
+        Window := CreateWindowExW(
             0,
             WindowClass.lpszClassName,
             utf8_to_wide("Handmade Hero"),
@@ -182,17 +212,33 @@ main :: () {
             WindowClass.hInstance,
             null
         );
-        if WindowHandle {
+        if Window {
             Running = true;
+            XOffset, YOffset: u32;
             while Running {
                 Message: MSG;
-                MessageResult := GetMessageW(*Message, null, 0, 0);
-                if MessageResult > 0 {
+                while PeekMessageW(*Message, null, 0, 0, PM_REMOVE) {
+                    if Message.message == WM_QUIT {
+                        Running = false;
+                    }
+
                     TranslateMessage(*Message);
                     DispatchMessageW(*Message);
-                } else {
-                    break;
+               }
+
+                RenderWeirdGradient(XOffset, YOffset);
+
+                {
+                    DeviceContext := GetDC(Window);
+                    defer ReleaseDC(Window, DeviceContext);
+                    WindowRect: RECT;
+                    GetClientRect(Window, *WindowRect);
+                    WindowWidth := WindowRect.right - WindowRect.left;
+                    WindowHeight := WindowRect.bottom - WindowRect.top;
+                    UpdateWindow(DeviceContext, *WindowRect, 0, 0, WindowWidth, WindowHeight);
                 }
+
+                XOffset += 1;
             }
         } else {
             // TO-DO: logging
