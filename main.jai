@@ -142,42 +142,42 @@ MainWindowCallback :: (Window: HWND, Message: u32, WParam: WPARAM, LParam: LPARA
         Result: s64;
         if Message == {
             case WM_SIZE; {
-                    using ClientRect: RECT;
-                    GetClientRect(Window, *ClientRect);
-                    Width := right - left;
-                    Height := bottom - top;
-                    ResizeDIBSection(Width, Height);
+                using ClientRect: RECT;
+                GetClientRect(Window, *ClientRect);
+                Width := right - left;
+                Height := bottom - top;
+                ResizeDIBSection(Width, Height);
             }
             case WM_DESTROY; {
-                    // TO-DO: Handle this with as an error - recreate window?
-                    Running = false;
+                // TO-DO: Handle this with as an error - recreate window?
+                Running = false;
             }
             case WM_CLOSE; {
-                    // TO-DO: Handle this with a message to the user.
-                    Running = false;
+                // TO-DO: Handle this with a message to the user.
+                Running = false;
             }
             case WM_ACTIVATEAPP; {
-                    OutputDebugStringA("WM_ACTIVATEAPP\n");
+                OutputDebugStringA("WM_ACTIVATEAPP\n");
             }
             case WM_PAINT; {
-                    Paint: PAINTSTRUCT;
-                    DeviceContext := BeginPaint(Window, *Paint);
-                    defer EndPaint(Window, *Paint);
+                Paint: PAINTSTRUCT;
+                DeviceContext := BeginPaint(Window, *Paint);
+                defer EndPaint(Window, *Paint);
 
-                    using Paint.rcPaint;
-                    X := left;
-                    Y := top;
-                    Width := right - left;
-                    Height := bottom - top;
+                using Paint.rcPaint;
+                X := left;
+                Y := top;
+                Width := right - left;
+                Height := bottom - top;
 
-                    ClientRect: RECT;
-                    GetClientRect(Window, *ClientRect);
+                ClientRect: RECT;
+                GetClientRect(Window, *ClientRect);
 
-                    UpdateWindow(DeviceContext, *ClientRect, X, Y, Width, Height);
+                UpdateWindow(DeviceContext, *ClientRect, X, Y, Width, Height);
             }
             case; {
-                    // OutputDebugStringA("default\n");
-                    Result = DefWindowProcW(Window, Message, WParam, LParam);
+                // OutputDebugStringA("default\n");
+                Result = DefWindowProcW(Window, Message, WParam, LParam);
             }
         }
         return Result;
@@ -224,7 +224,7 @@ main :: () {
 
                     TranslateMessage(*Message);
                     DispatchMessageW(*Message);
-               }
+                }
 
                 RenderWeirdGradient(XOffset, YOffset);
 
