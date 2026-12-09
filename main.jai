@@ -3,6 +3,8 @@
 #import "Windows_Utf8";
 #import "Flat_Pool";
 
+BUILD_FLAGS :: "+Iprof";
+
 WNDPROC :: #type (hWnd: HWND, Msg: u32, wParam: WPARAM, lParam: LPARAM) -> s64 #foreign;
 WNDCLASS :: struct {
     style: u32;
@@ -77,6 +79,18 @@ BitmapMemory: *void;
 BitmapWidth: s32;
 BitmapHeight: s32;
 BytesPerPixel :: 4;
+MaxBitmapWidth :: 2560;
+MaxBitmapHeight :: 1440;
+MaxBitmapBytes :: MaxBitmapWidth * MaxBitmapHeight * BytesPerPixel;
+
+Memory_Strategy :: enum { REALLOC; HEAP_CHUNK; STATIC; STACK; }
+MemoryStrategy :: Memory_Strategy.HEAP_CHUNK;
+
+#if MemoryStrategy == .STATIC StaticBitmapMemory: [MaxBitmapBytes]u8 = ---;
+#if MemoryStrategy == .STACK #run {
+    #import "Compiler";
+    set_build_options_dc(.{append_linker_arguments = .["/STACK:33554432"]});
+}
 
 CallbackContext: *#Context;
 
@@ -99,14 +113,13 @@ RenderWeirdGradient :: (XOffset: u32, YOffset: u32) {
 }
 
 ResizeDIBSection :: (Width: s32, Height: s32) {
-    // TO-DO: Bulletproof this.
-    // Maybe don't free first, free after, then free first if that fails.
+    BitmapWidth = min(Width, MaxBitmapWidth);
+    BitmapHeight = min(Height, MaxBitmapHeight);
 
-    if BitmapMemory {
-        VirtualFree(BitmapMemory, 0, MEM_RELEASE);
+    #if MemoryStrategy == .REALLOC {
+        if BitmapMemory VirtualFree(BitmapMemory, 0, MEM_RELEASE);
+        BitmapMemory = VirtualAlloc(null, xx (BitmapWidth * BitmapHeight * BytesPerPixel), MEM_COMMIT, PAGE_READWRITE);
     }
-    BitmapWidth = Width;
-    BitmapHeight = Height;
 
     BitmapInfo.bmiHeader = {
         biSize = xx size_of(BITMAPINFOHEADER),
@@ -116,8 +129,6 @@ ResizeDIBSection :: (Width: s32, Height: s32) {
         biBitCount = 32,
         biCompression = BI_RGB,
     };
-    BitmapMemorySize: u64 = xx ((BitmapWidth * BitmapHeight) * BytesPerPixel);
-    BitmapMemory = VirtualAlloc(null, BitmapMemorySize, MEM_COMMIT, PAGE_READWRITE);
 
     // TODO: Clear this to black.
 }
@@ -185,6 +196,13 @@ MainWindowCallback :: (Window: HWND, Message: u32, WParam: WPARAM, LParam: LPARA
 }
 
 main :: () {
+    #if MemoryStrategy == .HEAP_CHUNK BitmapMemory = VirtualAlloc(null, MaxBitmapBytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    #if MemoryStrategy == .STATIC BitmapMemory = StaticBitmapMemory.data;
+    #if MemoryStrategy == .STACK {
+        StackBitmapMemory: [MaxBitmapBytes]u8 = ---;
+        BitmapMemory = StackBitmapMemory.data;
+    }
+
     Instance: HINSTANCE;
     GetModuleHandleExA(0, null, *Instance);
     WindowClass: WNDCLASS = {
