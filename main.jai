@@ -71,21 +71,35 @@ SRCCOPY :: 0x00CC0020;
 
 // TO-DO: These will not be global later.
 Running: bool;
+offscreen_buffer :: struct {
+    Info: BITMAPINFO;
+    Memory: *void;
+    Width: s32;
+    Height: s32;
+    Pitch: s32;
 
-BitmapInfo: BITMAPINFO;
-BitmapMemory: *void;
-BitmapWidth: s32;
-BitmapHeight: s32;
-BytesPerPixel :: 4;
-
+    BytesPerPixel :: 4;
+};
+GlobalBackBuffer: offscreen_buffer;
 CallbackContext: *#Context;
 
-RenderWeirdGradient :: (XOffset: u32, YOffset: u32) {
-    Pitch: s64 = BitmapWidth * BytesPerPixel;
-    Row := cast(*u8) BitmapMemory;
-    for Y: 0..cast(u32)BitmapHeight - 1 {
+window_dimension :: struct {
+    Width: s32;
+    Height: s32;
+}
+GetWindowDimension :: (Window: HWND) -> window_dimension {
+    using ClientRect: RECT;
+    GetClientRect(Window, *ClientRect);
+    Width := right - left;
+    Height := bottom - top;
+    return {Width, Height};
+}
+
+RenderWeirdGradient :: (using Buffer: offscreen_buffer, XOffset: u32, YOffset: u32) {
+    Row := cast(*u8) Memory;
+    for Y: 0..cast(u32)Height - 1 {
         Pixel := cast(*u32) Row;
-        for X: 0..cast(u32)BitmapWidth - 1 {
+        for X: 0..cast(u32)Width - 1 {
             // The pixel is as RR GG BB 00, but, given this is a little endian CPU architecture,
             // the pixel bytes are reversed BB GG RR 00 instead.
 
@@ -98,40 +112,46 @@ RenderWeirdGradient :: (XOffset: u32, YOffset: u32) {
     }
 }
 
-ResizeDIBSection :: (Width: s32, Height: s32) {
+ResizeDIBSection :: (Buffer: *offscreen_buffer, Width: s32, Height: s32) {
     // TO-DO: Bulletproof this.
     // Maybe don't free first, free after, then free first if that fails.
 
-    if BitmapMemory {
-        VirtualFree(BitmapMemory, 0, MEM_RELEASE);
+    if Buffer.Memory {
+        VirtualFree(Buffer.Memory, 0, MEM_RELEASE);
     }
-    BitmapWidth = Width;
-    BitmapHeight = Height;
+    Buffer.Width = Width;
+    Buffer.Height = Height;
+    Buffer.Pitch = Buffer.Width * Buffer.BytesPerPixel;
 
-    BitmapInfo.bmiHeader = {
+    Buffer.Info.bmiHeader = {
         biSize = xx size_of(BITMAPINFOHEADER),
-        biWidth = BitmapWidth,
-        biHeight = -BitmapHeight,
+        biWidth = Buffer.Width,
+        biHeight = -Buffer.Height,
         biPlanes = 1,
         biBitCount = 32,
         biCompression = BI_RGB,
     };
-    BitmapMemorySize: u64 = xx ((BitmapWidth * BitmapHeight) * BytesPerPixel);
-    BitmapMemory = VirtualAlloc(null, BitmapMemorySize, MEM_COMMIT, PAGE_READWRITE);
+    BitmapMemorySize: u64 = xx ((Buffer.Width * Buffer.Height) * Buffer.BytesPerPixel);
+    Buffer.Memory = VirtualAlloc(null, BitmapMemorySize, MEM_COMMIT, PAGE_READWRITE);
 
     // TODO: Clear this to black.
 }
-UpdateWindow :: (DeviceContext: HDC, WindowRect: *RECT, X: s32, Y: s32, Width: s32, Height: s32) {
-    WindowWidth := WindowRect.right - WindowRect.left;
-    WindowHeight := WindowRect.bottom - WindowRect.top;
+DisplayBufferInWindow :: (
+    Buffer: offscreen_buffer,
+    DeviceContext: HDC,
+    WindowDimension: window_dimension,
+    X: s32,
+    Y: s32,
+    Width: s32,
+    Height: s32
+) {
+    // TO-DO: Correct the aspect ratio here - everything is currenlty being squashed.
     StretchDIBits(
         DeviceContext,
-        0, 0, BitmapWidth, BitmapHeight,
-        0, 0, WindowWidth, WindowHeight,
-        // X, Y, Width, Height,
-        // X, Y, Width, Height,
-        BitmapMemory,
-        *BitmapInfo,
+        0, 0, WindowDimension.Width, WindowDimension.Height,
+        0, 0, Buffer.Width, Buffer.Height,
+        Buffer.Memory,
+        *Buffer.Info,
         DIB_RGB_COLORS,
         SRCCOPY,
     );
@@ -142,11 +162,6 @@ MainWindowCallback :: (Window: HWND, Message: u32, WParam: WPARAM, LParam: LPARA
         Result: s64;
         if Message == {
             case WM_SIZE; {
-                using ClientRect: RECT;
-                GetClientRect(Window, *ClientRect);
-                Width := right - left;
-                Height := bottom - top;
-                ResizeDIBSection(Width, Height);
             }
             case WM_DESTROY; {
                 // TO-DO: Handle this with as an error - recreate window?
@@ -170,10 +185,8 @@ MainWindowCallback :: (Window: HWND, Message: u32, WParam: WPARAM, LParam: LPARA
                 Width := right - left;
                 Height := bottom - top;
 
-                ClientRect: RECT;
-                GetClientRect(Window, *ClientRect);
-
-                UpdateWindow(DeviceContext, *ClientRect, X, Y, Width, Height);
+                WindowDimension := GetWindowDimension(Window);
+                DisplayBufferInWindow(GlobalBackBuffer, DeviceContext, WindowDimension, X, Y, Width, Height);
             }
             case; {
                 // OutputDebugStringA("default\n");
@@ -188,12 +201,12 @@ main :: () {
     Instance: HINSTANCE;
     GetModuleHandleExA(0, null, *Instance);
     WindowClass: WNDCLASS = {
-        // TO-DO: Check if HREDRAW/VREDRAW/OWNDC still matter
-        style = CS_OWNDC | CS_HREDRAW | CS_VREDRAW,
+        style = CS_HREDRAW | CS_VREDRAW,
         lpfnWndProc = MainWindowCallback,
         hInstance = Instance,
         lpszClassName = utf8_to_wide("HandmadeHeroWindowClass")
     };
+    ResizeDIBSection(*GlobalBackBuffer, 1280, 720);
 
     CallbackContext = *context;
 
@@ -212,6 +225,7 @@ main :: () {
             WindowClass.hInstance,
             null
         );
+
         if Window {
             Running = true;
             XOffset, YOffset: u32;
@@ -226,16 +240,21 @@ main :: () {
                     DispatchMessageW(*Message);
                 }
 
-                RenderWeirdGradient(XOffset, YOffset);
+                RenderWeirdGradient(GlobalBackBuffer, XOffset, YOffset);
 
                 {
                     DeviceContext := GetDC(Window);
                     defer ReleaseDC(Window, DeviceContext);
-                    WindowRect: RECT;
-                    GetClientRect(Window, *WindowRect);
-                    WindowWidth := WindowRect.right - WindowRect.left;
-                    WindowHeight := WindowRect.bottom - WindowRect.top;
-                    UpdateWindow(DeviceContext, *WindowRect, 0, 0, WindowWidth, WindowHeight);
+                    WindowDimension := GetWindowDimension(Window);
+                    DisplayBufferInWindow(
+                        GlobalBackBuffer,
+                        DeviceContext,
+                        WindowDimension,
+                        0,
+                        0,
+                        WindowDimension.Width,
+                        WindowDimension.Height
+                    );
                 }
 
                 XOffset += 1;
